@@ -1,6 +1,6 @@
 # 3D files
 
-Printable parts of the music box case.
+Printable parts of the music box case, **version 4.1**.
 
 - `Part.stp` — the whole assembly as STEP (Box, BoxBottom, Bottom, CameraHolder, InnerCover,
   InnerCoverColor, SpeakerFront, SpeakerFrontTop, TPU_Sleeve)

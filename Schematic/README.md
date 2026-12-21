@@ -1,6 +1,6 @@
 # Schematic and PCB
 
-Board: ESP32-S3-CAM WROOM N8R8 v1.2.2 (EasyEDA)
+Board: ESP32-S3-CAM WROOM N8R8, **schematic/PCB version 1.2.2** (EasyEDA)
 
 - `SCH_….json` — schematic, import into EasyEDA
 - `Gerber_….zip` — PCB manufacturing files (upload as is to the PCB maker)
