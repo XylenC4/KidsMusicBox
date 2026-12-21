@@ -6,7 +6,7 @@ set everything up in a web page served by the box.
 
 Custom PCB with an ESP32-S3 (16 MB flash, 8 MB PSRAM), OV5640 autofocus camera, I2S amplifier,
 WS2812 LED strip, LIS3DHTR accelerometer (taps), IP5306 battery charger and an SD card for the
-music. Schematic: `../SCH_ESP32-S3-CAM-WROMM-N8R8-v1.2.2_2026-11-09.json`.
+music. Schematic: [Schematic v1.2.2](../Schematic/SCH_ESP32-S3-CAM-WROMM-N8R8-v1.2.2_2026-11-09.json), 3D case v4.1 in [3D-Files](../3D-Files/).
 
 ## Using the box
 
