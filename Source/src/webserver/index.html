@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MusicBox</title>
+<style>
+:root{--bg:#f4f2ee;--card:#fff;--ink:#22201c;--dim:#6f6a60;--line:#e2ded6;--accent:#c2552d;--accent-ink:#fff;--bad:#b3322b}
+@media (prefers-color-scheme:dark){:root{--bg:#191714;--card:#25221e;--ink:#efebe3;--dim:#a59f93;--line:#39352f;--accent:#e57a4f;--accent-ink:#191714;--bad:#ec7a72}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 16px}
+h1{font-size:20px;margin:0}
+h2{font-size:16px;margin:0 0 10px}
+.pill{font-size:13px;color:var(--dim)}
+nav{display:flex;gap:4px;overflow-x:auto;padding:0 12px;border-bottom:1px solid var(--line)}
+nav button{background:none;color:var(--dim);border:0;border-bottom:3px solid transparent;border-radius:0;padding:10px 10px;white-space:nowrap}
+nav button.on{color:var(--ink);border-color:var(--accent);font-weight:600}
+main{max-width:720px;margin:auto;padding:12px}
+.flabel{display:block;font-size:13px;color:var(--dim);font-weight:400;margin-top:1px;overflow:hidden;text-overflow:ellipsis}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+button{font:inherit;background:var(--accent);color:var(--accent-ink);border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+button.ghost{background:none;color:var(--ink);border:1px solid var(--line)}
+button.danger{background:none;color:var(--bad);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;max-width:100%}
+input[type=range]{width:100%;padding:0;accent-color:var(--accent)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.between{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.dim{color:var(--dim);font-size:14px}
+.err{color:var(--bad);font-size:14px}
+.ctl{display:flex;gap:8px;justify-content:center;margin:10px 0}
+.ctl button{min-width:52px}
+.item{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.name{flex:1;min-width:0;overflow-wrap:anywhere}
+.link{background:none;color:var(--ink);padding:0;text-align:left;font-weight:600}
+.field{margin:10px 0}
+.field label{display:flex;justify-content:space-between;font-size:14px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:5px 4px;text-align:left;border-top:1px solid var(--line)}
+.hidden{display:none}
+.cam{position:relative;background:#000;border-radius:8px;overflow:hidden}
+.cam canvas{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair}
+.shot{display:flex;gap:10px;align-items:center;padding:6px;border-top:1px solid var(--line);cursor:pointer;border-radius:6px}
+.shot.sel{background:var(--bg);outline:2px solid var(--accent)}
+.shot img,.shot .noimg{width:80px;height:60px;object-fit:cover;border-radius:4px;background:var(--line);flex:none}
+.scanhead{margin-top:14px;font-weight:600;font-size:14px}
+.ok{color:#2f8a4a}
+@media (prefers-color-scheme:dark){.ok{color:#6fcf8a}}
+#login{max-width:340px;margin:12vh auto;padding:16px}
+</style>
+</head>
+<body>
+<div id="login" class="card hidden">
+  <h2>MusicBox</h2>
+  <form id="loginForm" class="row">
+    <input id="pw" class="grow" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
+    <button>Log in</button>
+  </form>
+  <p id="loginErr" class="err"></p>
+</div>
+<div id="app" class="hidden">
+  <header><h1>MusicBox</h1><span id="head" class="pill"></span></header>
+  <nav id="tabs"></nav>
+  <div id="usbBar" class="card hidden" style="padding:10px 14px"></div>
+  <main id="main"></main>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+function h(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(k==='class')e.className=v;else if(k in e&&k!=='list')e[k]=v;else e.setAttribute(k,v)}for(const c of kids.flat())if(c!=null)e.append(c);return e}
+async function api(path,body){const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(r.status===401&&path!=='/api/login'){showLogin();throw new Error('login required')}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.statusText);return j}
+function toast(el,msg){el.textContent=msg}
+const fmtSize=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.ceil(b/1024)+' KB';
+const fmtTime=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let status=null,settings=null,tab='player',pollTimer=null;
+const TABS=[['player','Player'],['files','Files'],['tap','Tapping'],['schedule','Schedule'],['battery','Battery'],['wifi','Wi-Fi'],['password','System'],['camera','Camera'],['analyse','Analyse']];
+function showLogin(){clearTimeout(pollTimer);$('app').classList.add('hidden');$('login').classList.remove('hidden')}
+$('loginForm').addEventListener('submit',async e=>{e.preventDefault();try{await api('/api/login',{password:$('pw').value});$('pw').value='';$('loginErr').textContent='';start()}catch(x){$('loginErr').textContent=x.message}});
+function drawTabs(){$('tabs').replaceChildren(...TABS.map(([k,t])=>h('button',{class:k===tab?'on':'',onclick:()=>select(k)},t)))}
+function select(k){tab=k;drawTabs();stopTapLog();clearTimeout(anTimer);clearTimeout(camTimer);({player:drawPlayer,files:drawFiles,tap:drawTap,schedule:drawSchedule,battery:drawBattery,wifi:drawWifi,password:drawPassword,camera:drawCamera,analyse:drawAnalyse})[k]()}
+async function start(){$('login').classList.add('hidden');$('app').classList.remove('hidden');settings=await api('/api/settings');await poll();if(status.wifi.ap&&!status.wifi.connected)tab='wifi';if(!status.time.known)api('/api/time',{epoch:Math.floor(Date.now()/1000)}).catch(()=>{});select(tab)}
+async function poll(){clearTimeout(pollTimer);try{status=await api('/api/status');paint()}catch(e){}pollTimer=setTimeout(poll,1500)}
+function paint(){const b=status.battery,w=status.wifi;$('head').textContent=[b.present?`Battery ${b.level}%${b.full?' full':b.charging?' charging':''}`:'',w.connected?w.ssid:w.ap?'Setup network':'No Wi-Fi'].filter(Boolean).join(' · ');if(tab==='player')paintPlayer();if(tab==='battery')paintBattery();if(tab==='schedule')paintClock();if(tab==='wifi')paintWifi();paintUsb()}
+function paintUsb(){const u=status.usb||{},bar=$('usbBar'),k=u.withComputer?'c':u.waiting?'w':u.offer?'o':'';bar.classList.toggle('hidden',!k);if(tab==='password')paintUsbMode();if(bar.dataset.k===k)return;bar.dataset.k=k;if(!k)return;
+ const line=(t,b)=>h('div',{class:'row between'},h('strong',{},t),b);
+ bar.replaceChildren(k==='c'?line('💻 The SD card is with the computer',h('button',{onclick:()=>giveBack(false)},'Use the SD card in the box')):k==='w'?line('💻 Handing the SD card to the computer…',null):line('💻 The USB is plugged into a computer',h('button',{onclick:lendCard},'Give the SD card to the computer')))}
+async function usbCall(body){await api('/api/usb',body);await sleep(1500);$('usbBar').dataset.k='';await poll()}
+async function lendCard(){if(status.player&&(status.player.running||status.player.paused)&&!confirm('The music stops while the computer has the SD card. Continue?'))return;try{await usbCall({lend:true})}catch(e){alert(e.message)}}
+async function giveBack(force){try{await usbCall({giveBack:true,force});if(tab==='files')listFiles();if(tab==='player')browse()}catch(e){if(!force&&confirm(e.message+'. Files that are being copied may end up broken. Take the card anyway?'))return giveBack(true);alert(e.message)}}
+
+/* ---------- Player ---------- */
+let browsePath='/',seeking=false,volBusy=0,volTimer=null;
+function drawPlayer(){$('main').replaceChildren(
+ h('div',{class:'card'},
+  h('div',{id:'np',class:'name'}),h('div',{id:'npSub',class:'dim'}),
+  h('input',{id:'seek',type:'range',min:0,max:1,value:0,'aria-label':'Position',onpointerdown:()=>seeking=true,onchange:e=>{seeking=false;api('/api/player',{cmd:'seek',position:+e.target.value})}}),
+  h('div',{class:'row between dim'},h('span',{id:'pos'}),h('span',{id:'dur'})),
+  h('div',{class:'ctl'},
+   h('button',{class:'ghost','aria-label':'Previous',onclick:()=>cmd('prev')},'⏮'),
+   h('button',{id:'pp','aria-label':'Play or pause',onclick:()=>cmd('pause')},'⏯'),
+   h('button',{class:'ghost','aria-label':'Stop',onclick:()=>cmd('stop')},'⏹'),
+   h('button',{class:'ghost','aria-label':'Next',onclick:()=>cmd('next')},'⏭'))),
+ h('div',{class:'card'},
+  h('div',{class:'field'},h('label',{},h('span',{},'Loudness'),h('strong',{id:'volText'})),
+   h('input',{id:'vol',type:'range','aria-label':'Loudness',oninput:onVol})),
+  h('div',{class:'row'},
+   h('label',{class:'dim'},'Minimum ',h('input',{id:'vMin',type:'number',min:0,max:21,style:'width:70px',onchange:saveLimits})),
+   h('label',{class:'dim'},'Maximum ',h('input',{id:'vMax',type:'number',min:1,max:21,style:'width:70px',onchange:saveLimits}))),
+  h('p',{id:'volNote',class:'dim'})),
+ h('div',{class:'card'},h('div',{class:'row between'},h('h2',{style:'margin:0'},'Sound'),h('button',{class:'ghost',onclick:resetSound},'Reset')),
+  ...[['bass','Bass'],['mid','Mid'],['treble','Treble']].map(([k,n])=>h('div',{class:'field'},h('label',{},h('span',{},n),h('strong',{id:'eq_'+k+'V'})),h('input',{id:'eq_'+k,type:'range',min:-12,max:12,step:1,'aria-label':n,oninput:onSound}))),
+  h('div',{class:'item'},h('div',{class:'name'},'Mono',h('div',{class:'dim'},'Mixes left and right, so nothing is lost on a single speaker')),h('input',{id:'eq_mono',type:'checkbox','aria-label':'Mono',onchange:onSound})),
+  h('p',{class:'dim'},'Changes are heard right away. Lots of bass on a small speaker can make loud music distort; lower the bass or the loudness if it rattles.')),
+ h('div',{class:'card'},h('div',{class:'field'},h('label',{},h('span',{},'LED brightness'),h('strong',{id:'ledBV'})),
+   h('input',{id:'ledB',type:'range',min:0,max:100,step:5,'aria-label':'LED brightness',oninput:onLedB})),
+  h('p',{class:'dim'},'Dims all light effects. At 0 % the lights stay off. Scanning a plate still uses bright white light so the camera can read it.'),h('p',{id:'ledNote',class:'dim'})),
+ h('div',{class:'card'},h('h2',{},'Music'),h('div',{id:'crumb',class:'row dim'}),h('div',{id:'list'})));
+ $('vMin').value=settings.audio.minVolume;$('vMax').value=settings.audio.maxVolume;paintSound();paintLedB();paintPlayer();browse()}
+async function cmd(c){await api('/api/player',{cmd:c}).catch(()=>{});poll()}
+function setupVol(){const v=$('vol'),m=status.volume;v.min=Math.max(0,m.min-1);v.max=m.max;if(Date.now()-volBusy>2000)v.value=Math.max(+v.min,m.value<m.min?+v.min:m.value);const off=+v.value<m.min||+v.value===0;$('volText').textContent=off?'Off':v.value;let n=`Below ${m.min||1} the box is silent.`;if(m.cap<m.max)n+=` The schedule limits it to ${m.cap} right now.`;$('volNote').textContent=n;const lc=status.lightCap??100,lb=$('ledB');if(lb)$('ledNote').textContent=lc<+lb.value?`The schedule limits the lights to ${lc} % right now.`:''}
+function onVol(e){volBusy=Date.now();const m=status.volume,v=+e.target.value;$('volText').textContent=(v<m.min||v===0)?'Off':v;clearTimeout(volTimer);volTimer=setTimeout(()=>api('/api/volume',{value:v<m.min?0:v}).catch(()=>{}),150)}
+const dB=v=>(v>0?'+':'')+v+' dB';
+function paintSound(){const a=settings.audio;for(const k of ['bass','mid','treble']){$('eq_'+k).value=a[k]||0;$('eq_'+k+'V').textContent=dB(a[k]||0)}$('eq_mono').checked=!!a.mono}
+function onSound(){const a={mono:$('eq_mono').checked};for(const k of ['bass','mid','treble']){a[k]=+$('eq_'+k).value;$('eq_'+k+'V').textContent=dB(a[k])}Object.assign(settings.audio,a);clearTimeout(window.eqT);window.eqT=setTimeout(()=>api('/api/settings',{audio:a}),250)}
+function paintLedB(){const v=(settings.lights||{}).brightness??100;$('ledB').value=v;$('ledBV').textContent=v+' %'}
+function onLedB(){const v=+$('ledB').value;$('ledBV').textContent=v+' %';settings.lights={brightness:v};clearTimeout(window.lbT);window.lbT=setTimeout(()=>api('/api/settings',{lights:{brightness:v}}),250)}
+async function resetSound(){Object.assign(settings.audio,{bass:0,mid:0,treble:0,mono:false});paintSound();await api('/api/settings',{audio:{bass:0,mid:0,treble:0,mono:false}})}
+async function saveLimits(){const a={minVolume:+$('vMin').value,maxVolume:+$('vMax').value};await api('/api/settings',{audio:a});settings=await api('/api/settings');await poll()}
+function paintPlayer(){if(!$('np'))return;const p=status.player,name=p.stream?(p.title||'Web stream'):p.track?p.track.split('/').pop():'Nothing playing';$('np').textContent=name;$('npSub').textContent=p.folder?p.folder+(p.folderName?' · '+p.folderName:'')+(p.paused?' · paused':''):'';$('pp').textContent=p.paused?'▶':'⏸';const s=$('seek');s.classList.toggle('hidden',p.stream||!p.duration);if(!seeking){s.max=p.duration||1;s.value=p.position}$('pos').textContent=p.stream||!p.duration?'':fmtTime(p.position);$('dur').textContent=p.stream||!p.duration?'':fmtTime(p.duration);setupVol()}
+function crumb(path,go){const parts=path.split('/').filter(Boolean);const out=[h('button',{class:'link',onclick:()=>go('/')},'Home')];let cur='';for(const p of parts){cur+='/'+p;const t=cur;out.push(' / ',h('button',{class:'link',onclick:()=>go(t)},p))}return out}
+const join=(a,b)=>(a==='/'?'':a)+'/'+b;
+async function browse(p){if(p)browsePath=p;let d;try{d=await api('/api/fs/list?path='+encodeURIComponent(browsePath))}catch(e){if($('list'))$('list').textContent=e.message;return}if(!$('list'))return;$('crumb').replaceChildren(...crumb(browsePath,browse));const items=d.entries.filter(e=>e.name!=='stream.url').sort(byName).map(e=>e.dir?
+ h('div',{class:'item'},h('button',{class:'link name',onclick:()=>browse(join(browsePath,e.name))},(e.stream?'📻 ':'📁 ')+e.name,e.label?h('span',{class:'flabel'},e.label):null),e.stream?null:h('span',{class:'dim'},e.audiobook?'audio book':modeText(e.playCount)),h('button',{'aria-label':'Play folder '+e.name,onclick:()=>playIt(join(browsePath,e.name),'')},'▶')):
+ h('div',{class:'item'},h('span',{class:'name'},e.name),h('button',{'aria-label':'Play '+e.name,onclick:()=>playIt(browsePath,e.name)},'▶')));$('list').replaceChildren(...(items.length?items:[h('p',{class:'dim'},'This folder is empty.')]))}
+const byName=(a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name,undefined,{numeric:true});
+async function playIt(folder,track){await api('/api/player',{cmd:'play',folder,track}).catch(e=>alert(e.message));poll()}
+
+/* ---------- Files ---------- */
+let filePath='/';
+function drawFiles(){$('main').replaceChildren(
+ h('div',{class:'card'},h('div',{id:'space',class:'dim'}),h('div',{class:'bar',style:'margin-top:6px'},h('i',{id:'spaceBar'}))),
+ h('div',{id:'fname',class:'card hidden'}),h('div',{class:'card'},h('div',{id:'crumb2',class:'row dim'}),h('div',{id:'files'})),
+ h('div',{id:'mode',class:'card hidden'}),
+ h('div',{id:'lights',class:'card hidden'}),
+ h('p',{class:'dim',style:'margin:-4px 0 12px'},'The choice next to each folder sets how many songs one plate tap plays.'),
+ h('div',{class:'card'},h('h2',{},'Upload music files here'),
+  h('input',{id:'up',type:'file',accept:'.mp3,.m4a,.aac,.ogg,.oga,.opus,.flac,.wav,audio/*',multiple:true,'aria-label':'Choose music files'}),
+  h('div',{class:'row',style:'margin-top:8px'},h('button',{id:'upBtn',onclick:upload},'Upload')),
+  h('p',{id:'upMsg',class:'dim'})),
+ h('div',{class:'card'},h('h2',{},'New folder'),h('div',{class:'row'},h('input',{id:'nf',class:'grow',placeholder:'Name, for example 14','aria-label':'Folder name'}),h('button',{onclick:mkdir},'Create')),h('p',{id:'nfMsg',class:'err'})),
+ h('div',{class:'card'},h('h2',{},'Web stream (virtual folder)'),h('p',{class:'dim'},'A plate with this folder name plays the stream. It needs Wi-Fi with internet.'),h('div',{class:'row'},h('input',{id:'sn',placeholder:'Folder name','aria-label':'Stream folder name'}),h('input',{id:'su',class:'grow',placeholder:'http://stream-address','aria-label':'Stream address'}),h('button',{onclick:addStream},'Save')),h('p',{id:'suMsg',class:'err'})));
+ listFiles()}
+const modeText=n=>n===0?'continuous':n===1?'1 song':n+' songs';
+function modeSelect(path,n,name,book){const opts=[[1,'1 song'],...[2,3,4,5,6,7,8,9,10].map(v=>[v,v+' songs']),[0,'Continuous']];if(n>10)opts.splice(10,0,[n,n+' songs']);opts.push(['book','Audio book']);const cur=book?'book':n;return h('select',{'aria-label':'Songs per plate tap for '+name,title:'Songs per plate tap',onchange:async e=>{const v=e.target.value;try{await api('/api/fs/folder',v==='book'?{path,audiobook:true}:{path,audiobook:false,playCount:+v})}catch(x){alert(x.message)}}},opts.map(([v,t])=>h('option',{value:v,selected:v===cur},t)))}
+async function listFiles(p){if(p)filePath=p;const d=await api('/api/fs/list?path='+encodeURIComponent(filePath));if(!$('files'))return;drawFolderMode(d);drawLights();$('space').textContent=d.computer?'The SD card is with the computer (USB).':d.card===false?'No SD card. Insert one and restart the box (or let it sleep and wake it).':`${fmtSize(d.used)} of ${fmtSize(d.total)} used on the SD card`;$('spaceBar').style.width=(100*d.used/d.total)+'%';$('crumb2').replaceChildren(...crumb(filePath,listFiles));const items=d.entries.sort(byName).map(e=>h('div',{class:'item'},e.dir?h('button',{class:'link name',onclick:()=>listFiles(join(filePath,e.name))},(e.stream?'📻 ':'📁 ')+e.name,e.label?h('span',{class:'flabel'},e.label):null):h('span',{class:'name'},e.name),(e.dir&&!e.stream)?modeSelect(join(filePath,e.name),e.playCount,e.name,e.audiobook):h('span',{class:'dim'},e.dir?'stream':fmtSize(e.size)),h('button',{class:'danger','aria-label':'Delete '+e.name,onclick:()=>del(join(filePath,e.name),e.name)},'Delete')));$('files').replaceChildren(...(items.length?items:[h('p',{class:'dim'},'This folder is empty.')]))}
+function drawFolderName(d){const box=$('fname');box.classList.toggle('hidden',filePath==='/');if(filePath==='/')return;
+ box.replaceChildren(h('h2',{},'Folder name'),h('div',{class:'row'},h('input',{id:'fnIn',class:'grow',maxlength:60,value:d.label||'',placeholder:'For example: Das Dschungelbuch','aria-label':'Folder name',onkeydown:e=>{if(e.key==='Enter')saveFolderName()}}),h('button',{onclick:saveFolderName},'Save')),h('p',{id:'fnMsg',class:'dim'},'Shown next to the folder number. The folder itself keeps its number, so the plates still work.'))}
+async function saveFolderName(){try{await api('/api/fs/folder',{path:filePath,name:$('fnIn').value.trim()});$('fnMsg').textContent='Saved.'}catch(e){$('fnMsg').textContent=e.message}}
+function drawFolderMode(d){drawFolderName(d);const box=$('mode'),isStream=d.entries.some(e=>e.name==='stream.url');box.classList.toggle('hidden',filePath==='/'||isStream);if(filePath==='/'||isStream)return;const n=d.playCount,kind=d.audiobook?'book':n===0?'all':n===1?'one':'some';
+ const count=h('input',{id:'pc',type:'number',min:2,max:99,value:n>1?n:3,style:'width:80px','aria-label':'Number of songs',onchange:saveMode});
+ box.replaceChildren(h('h2',{},'When a plate starts this folder'),h('div',{class:'row'},h('select',{id:'pm','aria-label':'Play mode',onchange:()=>{count.classList.toggle('hidden',$('pm').value!=='some');saveMode()}},[['one','Play one song'],['some','Play several songs'],['all','Play continuously'],['book','Audio book']].map(([v,t])=>h('option',{value:v,selected:v===kind},t))),count),h('p',{id:'pmMsg',class:'dim'},modeHelp(kind)),h('div',{id:'bm'}));count.classList.toggle('hidden',kind!=='some');drawBookmark(d)}
+const modeHelp=k=>k==='book'?'Plays the files in name order and continues where it stopped, even after the box was switched off (the place is saved every 15 seconds). After the last file it starts from the beginning next time.':'Songs are picked at random. Next and previous taps skip without counting.';
+function drawBookmark(d){const box=$('bm');if(!box)return;const b=d.audiobook&&d.bookmark;box.replaceChildren(...(b?[h('div',{class:'item'},h('div',{class:'name'},'Stopped at',h('div',{class:'dim'},b.track+' · '+fmtTime(b.position))),h('button',{class:'ghost',onclick:startOver},'Start over'))]:d.audiobook?[h('p',{class:'dim'},'Starts with the first file.')]:[]))}
+async function startOver(){if(!confirm('Forget where this audio book stopped? It then starts with the first file.'))return;try{await api('/api/fs/folder',{path:filePath,startOver:true});listFiles()}catch(e){$('pmMsg').textContent=e.message}}
+async function saveMode(){const m=$('pm').value,n=m==='one'?1:m==='all'?0:Math.max(2,Math.min(99,+$('pc').value||2));try{await api('/api/fs/folder',m==='book'?{path:filePath,audiobook:true}:{path:filePath,audiobook:false,playCount:n});await listFiles();$('pmMsg').textContent=modeHelp(m)+' Saved.'}catch(e){$('pmMsg').textContent=e.message}}
+/* lights editor: the preview uses the same formulas as led.cpp */
+let lt=null,ltCustom=false,ltFrame=null,ltSparks=[];
+const EFFECTS=[['gradient','Colour gradient'],['solid','One colour'],['breathe','Breathing'],['flow','Flowing'],['rainbow','Rainbow'],['sparkle','Sparkle']];
+async function drawLights(){const box=$('lights');if(filePath==='/'){box.classList.add('hidden');return}box.classList.remove('hidden');const d=await api('/api/lights?path='+encodeURIComponent(filePath));lt=d.scheme;ltCustom=d.custom;renderLights()}
+function ltSlider(label,key,min,max){return h('div',{class:'field'},h('label',{},h('span',{},label),h('strong',{id:'lv'+key},lt[key])),h('input',{type:'range',min,max,step:1,value:lt[key],'aria-label':label,oninput:e=>{lt[key]=+e.target.value;$('lv'+key).textContent=e.target.value}}))}
+function renderLights(){const still=['solid','gradient'].includes(lt.effect);
+ const colors=h('div',{class:'row'},lt.colors.map((c,i)=>h('input',{type:'color',value:c,'aria-label':'Colour '+(i+1),style:'width:52px;height:40px;padding:2px',oninput:e=>{lt.colors[i]=e.target.value}})),lt.effect!=='solid'&&lt.colors.length<4?h('button',{class:'ghost','aria-label':'Add colour',onclick:()=>{lt.colors.push('#ffffff');renderLights()}},'+'):null,lt.colors.length>1?h('button',{class:'ghost','aria-label':'Remove last colour',onclick:()=>{lt.colors.pop();renderLights()}},'−'):null);
+ $('lights').replaceChildren(h('h2',{},'Lights for this folder'),
+  h('div',{id:'strip',style:'display:flex;gap:2px;margin:6px 0 12px;background:#000;padding:4px;border-radius:6px'},Array.from({length:30},()=>h('i',{style:'flex:1;height:22px;border-radius:3px'}))),
+  h('div',{class:'field'},h('label',{},'Effect'),h('select',{'aria-label':'Light effect',onchange:e=>{lt.effect=e.target.value;if(lt.effect==='solid')lt.colors=lt.colors.slice(0,1);renderLights()}},EFFECTS.map(([v,t])=>h('option',{value:v,selected:v===lt.effect},t)))),
+  lt.effect==='rainbow'?null:h('div',{class:'field'},h('label',{},lt.effect==='sparkle'?'Base colour, then sparkle colour':'Colours'),colors),
+  ltSlider('Brightness','brightness',5,255),still?null:ltSlider('Speed','speed',1,10),
+  h('div',{class:'row'},h('button',{onclick:saveLights},'Save'),h('button',{class:'ghost',onclick:()=>api('/api/lights/preview',{scheme:lt}).then(()=>$('ltMsg').textContent='Showing on the box for 20 seconds.').catch(e=>$('ltMsg').textContent=e.message)},'Show on box'),ltCustom?h('button',{class:'danger',onclick:resetLights},'Use plate colours'):null),
+  h('p',{id:'ltMsg',class:'dim'},ltCustom?'The effect moves while this folder plays and holds still otherwise.':'Until you save, this folder uses the colour number on its plate.'));
+ cancelAnimationFrame(ltFrame);ltSparks=Array(30).fill([0,0,0]);ltFrame=requestAnimationFrame(drawStrip)}
+const rgb=x=>[1,3,5].map(i=>parseInt(x.substr(i,2),16));
+const mix=(a,b,f)=>a.map((v,i)=>v+(b[i]-v)*f);
+function grad(cs,p,cyc){const n=cs.length;if(n===1)return cs[0];const x=cyc?p*n:p*(n-1),a=cyc?Math.floor(x)%n:Math.min(Math.floor(x),n-2);return mix(cs[a],cs[cyc?(a+1)%n:a+1],x-Math.floor(x))}
+function hue(hh){const f=n=>{const k=(n+hh*12)%12;return 255*(.5-.5*Math.max(-1,Math.min(k-3,9-k,1)))};return[f(0),f(8),f(4)]}
+function drawStrip(){const strip=$('strip');if(!strip||!lt)return;const t=performance.now(),cs=lt.colors.map(rgb),N=30,sh=t*lt.speed/10000,cells=strip.children;
+ for(let i=0;i<N;i++){let c;
+  if(lt.effect==='solid')c=cs[0];
+  else if(lt.effect==='gradient')c=grad(cs,i/(N-1),false);
+  else if(lt.effect==='breathe'){const lv=.3+.7*(.5+.5*Math.sin(2*Math.PI*t*lt.speed/8000));c=grad(cs,i/(N-1),false).map(v=>v*lv)}
+  else if(lt.effect==='flow')c=grad(cs,(i/N+sh)%1,true);
+  else if(lt.effect==='rainbow')c=hue((i/N+sh)%1);
+  else{if(i===0){ltSparks=ltSparks.map(s=>s.map(v=>v*220/255));if(Math.random()*100<lt.speed*3)ltSparks[Math.floor(Math.random()*N)]=cs[1]||[255,255,255]}c=cs[0].map((v,k)=>Math.min(255,v*100/255+ltSparks[i][k]))}
+  const k=.25+.75*lt.brightness/255;cells[i].style.background=`rgb(${c.map(v=>Math.round(v*k)).join(',')})`}
+ ltFrame=requestAnimationFrame(drawStrip)}
+async function saveLights(){try{await api('/api/lights',{path:filePath,scheme:lt});ltCustom=true;renderLights();$('ltMsg').textContent='Saved.'}catch(e){$('ltMsg').textContent=e.message}}
+async function resetLights(){await api('/api/lights',{path:filePath,remove:true}).catch(()=>{});drawLights()}
+async function del(path,name){if(!confirm(`Delete ${name}? This can't be undone.`))return;try{await api('/api/fs/delete',{path})}catch(e){if(e.message.includes('playing')){if(confirm('Music is playing from here. Stop it and delete?')){await api('/api/player',{cmd:'stop'});await sleep(800);try{await api('/api/fs/delete',{path})}catch(x){alert(x.message)}}}else alert(e.message)}listFiles()}
+async function mkdir(){const n=$('nf').value.trim();if(!n)return;toast($('nfMsg'),'');try{await api('/api/fs/mkdir',{path:join(filePath,n)});$('nf').value='';listFiles()}catch(e){toast($('nfMsg'),e.message)}}
+async function addStream(){const n=$('sn').value.trim(),u=$('su').value.trim();if(!n||!u)return;toast($('suMsg'),'');try{await api('/api/fs/stream',{path:join(filePath,n),url:u});$('sn').value=$('su').value='';listFiles()}catch(e){toast($('suMsg'),e.message)}}
+function sendFile(f){return new Promise((ok,no)=>{const x=new XMLHttpRequest(),fd=new FormData();fd.append('file',f,f.name);x.open('POST','/api/fs/upload?dir='+encodeURIComponent(filePath));x.upload.onprogress=e=>$('upMsg').textContent=`${f.name}: ${Math.round(100*e.loaded/e.total)}%`;x.onload=()=>{if(x.status===200)ok();else{let m=x.statusText;try{m=JSON.parse(x.responseText).error}catch(e){}no(new Error(m))}};x.onerror=()=>no(new Error('connection lost'));x.send(fd)})}
+async function upload(){const files=[...$('up').files];if(!files.length)return;$('upBtn').disabled=true;try{for(const f of files)await sendFile(f);$('upMsg').textContent=files.length+' uploaded.';$('up').value=''}catch(e){$('upMsg').textContent='Upload failed: '+e.message}$('upBtn').disabled=false;listFiles()}
+
+/* ---------- Tapping ---------- */
+const TAPF=[['minPeakMg','Tap strength needed',40,1500,10,'mg'],['topZShare','Top vs side separation',.05,.95,.01,''],['doubleMinMs','Shortest double tap gap',50,400,10,'ms'],['doubleMaxMs','Longest double tap gap',150,1000,10,'ms'],['startMg','Knock detection level',40,1000,10,'mg'],['quietMs','Silence ending a knock',20,200,5,'ms']];
+let tapSeq=0,tapTimer=null,tapSave=null;
+function stopTapLog(){clearTimeout(tapTimer);tapTimer=null}
+function drawTap(){const fields=TAPF.map(([k,t,a,b,s,u])=>h('div',{class:'field'},h('label',{},h('span',{},t),h('strong',{id:'tv'+k},settings.tap[k]+' '+u)),h('input',{type:'range',min:a,max:b,step:s,value:settings.tap[k],'aria-label':t,oninput:e=>{settings.tap[k]=+e.target.value;$('tv'+k).textContent=e.target.value+' '+u;clearTimeout(tapSave);tapSave=setTimeout(()=>api('/api/settings',{tap:settings.tap}).catch(()=>{}),300)}})));
+ $('main').replaceChildren(
+ h('div',{class:'card'},h('div',{class:'row between'},h('h2',{style:'margin:0'},'Test mode'),h('input',{id:'tm',type:'checkbox',checked:status.testMode,'aria-label':'Test mode',onchange:e=>api('/api/tap/test',{on:e.target.checked})})),h('p',{class:'dim'},'Shows what each tap is detected as, without doing anything on the box.')),
+ h('div',{class:'card'},h('h2',{},'Tuning'),fields,h('div',{class:'row'},h('button',{class:'ghost',onclick:resetTap},'Reset to defaults'))),
+ window.autoTune?h('div',{id:'auto',class:'card'}):null,
+ h('div',{class:'card'},h('h2',{},'Live taps'),h('table',{},h('thead',{},h('tr',{},['Detected','Taps','Top share','Gap','Done'].map(t=>h('th',{},t)))),h('tbody',{id:'log'}))));
+ if(window.autoTune)window.autoTune.mount($('auto'),{api,h,settings:()=>settings,reload:async()=>{settings=await api('/api/settings');drawTap()}});
+ tapSeq=0;pollTap()}
+async function resetTap(){await api('/api/settings',{tap:{startMg:120,quietMs:60,minPeakMg:200,topZShare:.3,doubleMinMs:150,doubleMaxMs:500}});settings=await api('/api/settings');drawTap()}
+const GN={'top':'Top tap','top-double':'Top double','right-double':'Right double','left-double':'Left double','back-double':'Back double','front-double':'Front double','ignored':'Ignored'};
+async function pollTap(){try{const d=await api('/api/tap/log?since='+tapSeq);tapSeq=d.seq;const body=$('log');if(body){for(const e of d.events)body.prepend(h('tr',{},h('td',{},GN[e.gesture]||e.gesture),h('td',{},e.taps),h('td',{},e.z),h('td',{},e.gap?e.gap+' ms':''),h('td',{},e.acted?'yes':'no')));while(body.children.length>20)body.lastChild.remove()}}catch(e){}if(tab==='tap')tapTimer=setTimeout(pollTap,400)}
+
+/* ---------- Schedule ---------- */
+const DAYS=[[1,'Monday'],[2,'Tuesday'],[3,'Wednesday'],[4,'Thursday'],[5,'Friday'],[6,'Saturday'],[0,'Sunday']];
+const TZ=[['CET-1CEST,M3.5.0,M10.5.0/3','Central Europe (Berlin)'],['GMT0BST,M3.5.0/1,M10.5.0','UK (London)'],['EET-2EEST,M3.5.0/3,M10.5.0/4','Eastern Europe (Helsinki)'],['EST5EDT,M3.2.0,M11.1.0','US Eastern'],['CST6CDT,M3.2.0,M11.1.0','US Central'],['PST8PDT,M3.2.0,M11.1.0','US Pacific'],['UTC0','UTC']];
+const toHM=m=>String(Math.floor(Math.min(m,1439)/60)).padStart(2,'0')+':'+String(Math.min(m,1439)%60).padStart(2,'0');
+// 24-hour picker (the browser's own time field follows the system's AM/PM setting). 24:00 = end of day.
+function timePick(min,set,label){const pad=x=>String(x).padStart(2,'0');let hr=Math.floor(min/60),mi=min%60;const mins=[...new Set([...Array(12).keys()].map(i=>i*5).concat(mi))].sort((a,b)=>a-b);
+ const hs=h('select',{'aria-label':label+' hour',style:'width:auto'},[...Array(25).keys()].map(x=>h('option',{value:x,selected:x===hr},pad(x)))),ms=h('select',{'aria-label':label+' minute',style:'width:auto',disabled:hr===24},mins.map(x=>h('option',{value:x,selected:x===mi},pad(x))));
+ const upd=()=>{hr=+hs.value;if(hr===24)ms.value=0;ms.disabled=hr===24;mi=+ms.value;set(hr*60+mi)};hs.onchange=upd;ms.onchange=upd;return h('span',{class:'row',style:'gap:2px;flex-wrap:nowrap'},hs,':',ms)}
+const toMin=s=>{const[a,b]=s.split(':').map(Number);return a*60+b};
+let sched=null;
+function drawSchedule(){sched=JSON.parse(JSON.stringify(settings.schedule));const tzOpts=TZ.some(t=>t[0]===settings.timezone)?TZ:[[settings.timezone,settings.timezone],...TZ];$('main').replaceChildren(
+ h('div',{class:'card'},h('div',{class:'row between'},h('h2',{style:'margin:0'},'Use schedule'),h('input',{id:'sOn',type:'checkbox',checked:sched.enabled,'aria-label':'Use schedule',onchange:e=>sched.enabled=e.target.checked})),h('p',{id:'clock',class:'dim'}),h('div',{class:'field'},h('label',{},'Time zone'),h('select',{id:'tz','aria-label':'Time zone'},tzOpts.map(t=>h('option',{value:t[0],selected:t[0]===settings.timezone},t[1])))),h('button',{class:'ghost',onclick:()=>api('/api/time',{epoch:Math.floor(Date.now()/1000)}).then(poll)},'Set clock from this device')),
+ h('div',{id:'days'}),
+ h('div',{class:'card'},h('div',{class:'row'},h('button',{onclick:saveSchedule},'Save schedule'),h('button',{class:'ghost',onclick:copyMonday},'Copy Monday to all days')),h('p',{id:'sMsg',class:'dim'}),h('p',{class:'dim'},'Outside these times taps do nothing except stop. A playing song finishes, then the box stops. Starting music from this page still works, at the lowest volume limit. The lights are limited to the lowest light value then.')));paintClock();drawDays()}
+function drawDays(){$('days').replaceChildren(...DAYS.map(([d,n])=>h('div',{class:'card'},h('div',{class:'row between'},h('strong',{},n),h('button',{class:'ghost',disabled:sched.days[d].length>=4,onclick:()=>{sched.days[d].push({from:480,to:1140,max:12,light:100});drawDays()}},'Add time')),sched.days[d].length?null:h('p',{class:'dim'},'Not allowed this day.'),sched.days[d].map((w,i)=>h('div',{class:'row',style:'margin-top:8px'},timePick(w.from,v=>w.from=v,n+' from'),'to',timePick(w.to,v=>w.to=v,n+' to'),h('label',{class:'dim'},'Volume ',h('input',{type:'number',min:0,max:21,value:w.max,style:'width:64px','aria-label':n+' volume limit',onchange:e=>w.max=+e.target.value})),h('label',{class:'dim'},'Light ',h('input',{type:'number',min:0,max:100,step:5,value:w.light??100,style:'width:70px','aria-label':n+' light limit in percent',onchange:e=>w.light=Math.max(0,Math.min(100,+e.target.value))}),' %'),h('button',{class:'danger','aria-label':'Remove time',onclick:()=>{sched.days[d].splice(i,1);drawDays()}},'Remove'))))))}
+function copyMonday(){for(const[d]of DAYS)sched.days[d]=JSON.parse(JSON.stringify(sched.days[1]));drawDays()}
+async function saveSchedule(){try{await api('/api/settings',{schedule:sched,timezone:$('tz').value});settings=await api('/api/settings');$('sMsg').textContent='Saved.';poll()}catch(e){$('sMsg').textContent=e.message}}
+function paintClock(){if(!$('clock'))return;$('clock').textContent=(status.time.known?'Box time: '+status.time.local:'The box does not know the time yet.')+' · Status: '+status.schedule}
+
+/* ---------- Battery ---------- */
+function drawBattery(){const s=status.battery,sw=(k,t,d)=>h('div',{class:'item'},h('div',{class:'name'},t,h('div',{class:'dim'},d)),h('input',{id:'b'+k,type:'checkbox','aria-label':t,checked:s[k],onchange:saveBattery}));$('main').replaceChildren(
+ h('div',{class:'card'},h('h2',{},'Status'),h('div',{id:'batBig',style:'font-size:28px;font-weight:600'}),h('div',{class:'bar',style:'margin:8px 0'},h('i',{id:'batBar'})),h('div',{id:'batInfo',class:'dim'}),h('p',{class:'dim'},'The power chip reports charge in rough steps only. It has no voltage or current measurement.')),
+ h('div',{class:'card'},h('h2',{},'Power options'),h('div',{class:'item'},h('div',{class:'name'},'Auto-off delay at low load',h('div',{class:'dim'},'How long the output stays on while almost no power is used')),h('select',{id:'bOff','aria-label':'Auto-off delay',onchange:saveBattery},[8,16,32,64].map(v=>h('option',{value:v,selected:v===s.lightLoadOffSec},v+' s')))),sw('boostAlwaysOn','Keep output always on','Stops the chip cutting power at low load'),sw('powerOnLoad','Power on when a load is connected',''),sw('lowBatteryOff','Shut down at 3.0 V','Protects the battery from deep discharge'),sw('chargerEnabled','Charging enabled',''),h('p',{id:'bMsg',class:'dim'})),
+ h('div',{class:'card'},h('h2',{},'Deep sleep'),h('p',{class:'dim'},'After this long without music, taps or an open web page, the box sleeps. Tapping or moving it wakes it up; it is ready again after a few seconds.'),h('div',{class:'item'},h('div',{class:'name'},'Sleep after'),h('select',{id:'slMin','aria-label':'Sleep after',onchange:savePower},[[0,'Never'],[1,'1 minute'],[2,'2 minutes'],[5,'5 minutes'],[10,'10 minutes'],[15,'15 minutes'],[30,'30 minutes'],[60,'1 hour']].map(([v,t])=>h('option',{value:v,selected:v===settings.power.sleepMinutes},t)))),h('div',{class:'item'},h('div',{class:'name'},'Also sleep while charging'),h('input',{id:'slChg',type:'checkbox','aria-label':'Also sleep while charging',checked:settings.power.sleepWhileCharging,onchange:savePower})),h('div',{class:'field'},h('label',{},h('span',{},'Knock needed to wake'),h('strong',{id:'wkVal'},settings.power.wakeThresholdMg+' mg')),h('input',{id:'wk',type:'range',min:32,max:1000,step:16,value:settings.power.wakeThresholdMg,'aria-label':'Knock needed to wake',oninput:e=>{$('wkVal').textContent=e.target.value+' mg';clearTimeout(window.wkT);window.wkT=setTimeout(savePower,300)}}),h('div',{class:'row between dim'},h('span',{},'Wakes easily'),h('span',{},'Needs a firm knock'))),h('p',{id:'slInfo',class:'dim'}),h('button',{class:'ghost',onclick:async()=>{if(confirm('Put the box to sleep now? This page will stop responding until the box is tapped.')){await api('/api/sleep',{}).catch(()=>{});$('slInfo').textContent='Sleeping. Tap the box to wake it.'}}},'Sleep now')));paintBattery()}
+async function savePower(){try{await api('/api/settings',{power:{sleepMinutes:+$('slMin').value,sleepWhileCharging:$('slChg').checked,wakeThresholdMg:+$('wk').value}});settings=await api('/api/settings')}catch(e){$('slInfo').textContent=e.message}}
+function paintBattery(){const s=status.battery;if(!$('batBig'))return;const pw=status.power;if($('slInfo')&&!$('slInfo').textContent.startsWith('Sleeping'))$('slInfo').textContent=(pw.sleepIn<0?'Not sleeping'+(settings.power.sleepMinutes&&s.charging?' while charging':''):'Sleeps in about '+Math.ceil(pw.sleepIn/60)+' min if nothing happens')+'. Last start: '+pw.wokeBy+'.';$('batBig').textContent=s.present?s.level+'%':'Not detected';$('batBar').style.width=s.level+'%';$('batInfo').textContent=!s.present?'':[s.full?'Full':s.charging?'Charging':'On battery',s.lightLoad?'light load':'heavy load'].join(' · ')}
+async function saveBattery(){try{await api('/api/settings',{battery:{configured:true,lightLoadOffSec:+$('bOff').value,boostAlwaysOn:$('bboostAlwaysOn').checked,powerOnLoad:$('bpowerOnLoad').checked,lowBatteryOff:$('blowBatteryOff').checked,chargerEnabled:$('bchargerEnabled').checked}});$('bMsg').textContent='Saved.'}catch(e){$('bMsg').textContent=e.message}}
+
+/* ---------- Wi-Fi ---------- */
+let picked=null;
+function drawWifi(){$('main').replaceChildren(
+ h('div',{class:'card'},h('h2',{},'Connection'),h('div',{id:'wState'})),
+ h('div',{class:'card'},h('div',{class:'row between'},h('h2',{style:'margin:0'},'Networks nearby'),h('button',{id:'scanBtn',class:'ghost',onclick:scan},'Scan')),h('div',{id:'nets',style:'margin-top:8px'}),h('div',{id:'join',class:'hidden row',style:'margin-top:8px'},h('input',{id:'jp',class:'grow',type:'password',placeholder:'Password','aria-label':'Network password'}),h('button',{onclick:joinNet},'Connect')),h('p',{id:'wMsg',class:'dim'})),
+ h('div',{class:'card'},h('h2',{},'Saved networks'),h('div',{id:'saved'})));paintWifi();drawSaved();scan()}
+function paintWifi(){if(!$('wState'))return;const w=status.wifi;$('wState').textContent=w.connected?`Connected to ${w.ssid} at ${w.ip}`:w.ap?`Not connected. Setup network ${w.apName} is open.`:'Trying to connect…'}
+function drawSaved(){const n=settings.networks;$('saved').replaceChildren(...(n.length?n.map(x=>h('div',{class:'item'},h('span',{class:'name'},x.ssid),h('button',{class:'danger','aria-label':'Forget '+x.ssid,onclick:async()=>{if(confirm('Forget '+x.ssid+'?')){await api('/api/wifi/forget',{ssid:x.ssid});settings=await api('/api/settings');drawSaved()}}},'Forget'))):[h('p',{class:'dim'},'None yet.')]))}
+async function scan(){$('scanBtn').disabled=true;await api('/api/wifi/scan',{}).catch(()=>{});let d;for(let i=0;i<20;i++){await sleep(700);d=await api('/api/wifi/scan').catch(()=>null);if(d&&!d.scanning)break}if(!$('nets'))return;$('scanBtn').disabled=false;const seen=new Set();$('nets').replaceChildren(...(d?d.networks:[]).filter(n=>n.ssid&&!seen.has(n.ssid)&&seen.add(n.ssid)).map(n=>h('div',{class:'item'},h('button',{class:'link name',onclick:()=>pick(n)},n.ssid),h('span',{class:'dim'},(n.open?'open · ':'')+n.rssi+' dBm'))))}
+function pick(n){picked=n;$('wMsg').textContent=n.ssid;if(n.open){$('jp').value='';joinNet();return}$('join').classList.remove('hidden');$('jp').value='';$('jp').focus()}
+async function joinNet(){if(!picked)return;try{await api('/api/wifi/connect',{ssid:picked.ssid,password:$('jp').value});$('wMsg').textContent=`Connecting to ${picked.ssid}. If this page stops responding, reconnect through that network.`;settings=await api('/api/settings');drawSaved();$('join').classList.add('hidden')}catch(e){$('wMsg').textContent=e.message}}
+function drawPassword(){$('main').replaceChildren(h('div',{class:'card'},h('h2',{},'Web page password'),h('p',{class:'dim'},'At least 4 characters. If you forget it, it can be reset over USB.'),h('div',{class:'field'},h('label',{},'Current password'),h('input',{id:'po',type:'password',autocomplete:'current-password','aria-label':'Current password',style:'width:100%'})),h('div',{class:'field'},h('label',{},'New password'),h('input',{id:'pn',type:'password',autocomplete:'new-password','aria-label':'New password',style:'width:100%'})),h('button',{onclick:changePw},'Change password'),h('p',{id:'pMsg',class:'dim'})),
+ h('div',{class:'card'},h('h2',{},'USB socket'),h('div',{class:'field'},h('select',{id:'usbMode','aria-label':'USB mode',onchange:saveUsbMode},[['charge','Charge (default)'],['drive','SD card drive'],['debug','Debugging']].map(([v,t])=>h('option',{value:v,selected:v===usbModeNow()},t)))),
+  h('p',{class:'dim'},'Charge: the box charges. When a computer is connected, this page offers to give it the SD card. SD card drive: a connected computer gets the SD card as a USB drive by itself. While the computer has the card, the box can\'t play from it. Debugging: the USB socket is the chip\'s serial port (log messages, flashing firmware over USB). Switching to or from Debugging restarts the box.'),h('p',{id:'usbState',class:'dim'}),
+  h('div',{class:'row'},h('button',{class:'ghost',onclick:forceDebug},'Force debugging'),h('button',{class:'ghost',onclick:forceDrive},'Force SD card to computer')),
+  h('p',{class:'dim'},'For when the box does not notice the computer. Force debugging restarts the box right away, even if a computer has the SD card. Force SD card to computer hands it over now; if no computer takes it within a few seconds, the box keeps it.')),
+ h('div',{class:'card'},h('h2',{},'Firmware update'),h('table',{},h('tbody',{id:'otaInfo'})),
+  h('p',{class:'dim'},'Choose a firmware.bin built for this box (in the project: .pio/build/…/firmware.bin). The box restarts into it. If the new firmware fails within its first minute, the box goes back to the current one by itself. Settings and music stay as they are.'),
+  h('input',{id:'otaFile',type:'file',accept:'.bin','aria-label':'Firmware file'}),
+  h('div',{class:'row',style:'margin-top:8px'},h('button',{id:'otaBtn',onclick:otaUpdate},'Update firmware')),
+  h('p',{id:'otaMsg',class:'dim'})));loadOta()}
+const usbModeNow=()=>(settings.usb&&settings.usb.mode)||'charge';
+function paintUsbMode(){const e=$('usbState'),u=status.usb;if(!e||!u||e.dataset.busy)return;e.textContent=!u.enabled?'Now: debugging. A computer does not see the SD card.':u.withComputer?'Now: the computer has the SD card.':u.offer?'Now: a computer is connected, the box has the SD card.':u.connected?'Now: connected to a computer, the box has the SD card'+(u.lastReturn?' ('+u.lastReturn+')':'')+'.':'Now: no computer connected.'}
+async function forceDebug(){if(!confirm('Restart into debugging now? If a computer has the SD card, eject it there first, or files being copied may end up broken.'))return;const e=$('usbState');try{await api('/api/usb',{mode:'debug',force:true});settings.usb={mode:'debug'};e.dataset.busy='1';e.textContent='Restarting into debugging…'}catch(x){e.textContent=x.message}}
+async function forceDrive(){if(status.player&&(status.player.running||status.player.paused)&&!confirm('The music stops while the computer has the SD card. Continue?'))return;const e=$('usbState');try{await usbCall({lend:true,force:true});await sleep(8000);await poll();if(!(status.usb&&status.usb.withComputer)){e.dataset.busy='1';setTimeout(()=>{e.dataset.busy=''},15000);e.textContent='No computer took the SD card. Is the USB cable plugged into a computer (not only a charger), and is the socket not in debugging mode?'}}catch(x){e.textContent=x.message}}
+async function saveUsbMode(){const sel=$('usbMode'),m=sel.value,old=usbModeNow(),e=$('usbState'),restart=m==='debug'||old==='debug';if(restart&&!confirm('The box restarts to change this. Continue?')){sel.value=old;return}try{await api('/api/usb',{mode:m});settings.usb={mode:m};e.dataset.busy=restart?'1':'';e.textContent=restart?'Saved. The box is restarting…':'Saved.'}catch(x){e.textContent=x.message;sel.value=old}}
+async function loadOta(){try{const o=await api('/api/ota');$('otaInfo')&&$('otaInfo').replaceChildren(...[['Version',o.version+(o.pendingVerify?' (on probation)':'')],['Built',o.built],['Running from',o.running],['Update goes to',o.next+' ('+fmtSize(o.slotSize)+')']].map(([a,b])=>h('tr',{},h('td',{},a),h('td',{},b))))}catch(e){}}
+function otaUpdate(){const f=$('otaFile').files[0];if(!f)return;if(!confirm(`Install ${f.name} (${fmtSize(f.size)}) and restart the box?`))return;$('otaBtn').disabled=true;const msg=t=>$('otaMsg').textContent=t;
+ const x=new XMLHttpRequest(),fd=new FormData();fd.append('firmware',f,f.name);x.open('POST','/api/ota');x.upload.onprogress=e=>msg(`Sending: ${Math.round(100*e.loaded/e.total)}%`);
+ x.onload=()=>{if(x.status!==200){let m=x.statusText;try{m=JSON.parse(x.responseText).error}catch(e){}msg('Update failed: '+m);$('otaBtn').disabled=false;return}
+  msg('Installed. The box is restarting…');const t0=Date.now();const wait=async()=>{try{const r=await fetch('/api/session',{cache:'no-store'});if(r.ok){msg('Back online. Reloading…');setTimeout(()=>location.reload(),1000);return}}catch(e){}if(Date.now()-t0<90000)setTimeout(wait,2000);else msg('The box did not come back yet. Reload this page in a moment.')};setTimeout(wait,5000)};
+ x.onerror=()=>{msg('Connection lost during the update.');$('otaBtn').disabled=false};x.send(fd)}
+async function changePw(){try{await api('/api/password',{old:$('po').value,new:$('pn').value});$('pMsg').textContent='Password changed.';$('po').value=$('pn').value=''}catch(e){$('pMsg').textContent=e.message}}
+
+/* ---------- Camera ---------- */
+let camTimer=null,camLog=new Map(),camOldest=0,camUptime=0,camAt=0,camBusy=false,camSel=0,camFollow=true,camRoi=null,camDirty=false,camImg=null,camImgId=0,camDrag=null;
+const camUrls=new Map(),camQueue=[];let camLoading=false;
+function camRoiFromSettings(){const c=settings.camera||{roiEnabled:false,roi:{x:0,y:0,w:1,h:1}};return{on:!!c.roiEnabled,...c.roi}}
+function drawCamera(){camRoi=camRoiFromSettings();camDirty=false;camFollow=true;
+ $('main').replaceChildren(
+  h('div',{class:'card'},h('h2',{},'Recognition area'),
+   h('div',{class:'cam'},h('canvas',{id:'camCv',width:640,height:480,'aria-label':'Camera picture. Drag to draw the recognition area.',onpointerdown:camDown,onpointermove:camMove,onpointerup:camUp,onpointercancel:camUp})),
+   h('p',{id:'camCap',class:'dim'}),
+   h('div',{class:'row'},h('button',{id:'camPic',onclick:()=>camScan('picture')},'Take picture'),h('button',{id:'camTest',class:'ghost',onclick:()=>camScan('test')},'Test scan'),
+    h('button',{id:'camSave',class:'ghost',onclick:camSave},'Save area'),h('button',{class:'ghost',onclick:camWhole},'Use whole picture')),
+   h('p',{id:'camInfo',class:'dim'}),h('p',{id:'camMsg',class:'err'}),
+   h('p',{class:'dim'},'Drag on the picture to draw where plates show up, with a little room around the code. A smaller area is searched faster. "Test scan" reads the plate like a tap does, but does not start the music. The last 50 frames are also kept on the SD card (hidden folder .camlog), so they are still here after a restart.')),
+  h('div',{class:'card'},h('h2',{},'Summary'),h('div',{id:'camSum',class:'dim'},'Loading…')),
+  h('div',{class:'card'},h('h2',{},'Last acquisitions'),h('div',{id:'camList'})));
+ paintCamInfo();camDraw();pollCamera(true)}
+async function pollCamera(full){if(tab!=='camera')return;
+ let since=0;if(!full&&camLog.size){since=Math.max(...camLog.keys());const now=camUptime+(Date.now()-camAt);for(const e of camLog.values())if(!e.earlier&&(!e.done||(!e.picture&&now-e.ms<15000)))since=Math.min(since,e.id-1)}
+ try{const d=await api('/api/camera/log?since='+since);camUptime=d.uptimeMs;camAt=Date.now();camOldest=d.oldest;camBusy=d.busy;
+  if(full)camLog.clear();for(const e of d.entries)camLog.set(e.id,e);for(const id of [...camLog.keys()])if(id<camOldest)camLog.delete(id);
+  for(const [id,u] of camUrls)if(!camLog.has(id)){URL.revokeObjectURL(u);camUrls.delete(id)}
+  if(camFollow){const pics=[...camLog.values()].filter(e=>e.picture).sort((a,b)=>b.id-a.id);if(pics.length)camSel=pics[0].id}
+  paintCamera()}catch(e){}
+ camTimer=setTimeout(()=>pollCamera(false),camBusy?700:2000)}
+function camWhen(e){if(e.epoch){const d=new Date(e.epoch*1000);return d.toDateString()===new Date().toDateString()?d.toLocaleTimeString():d.toLocaleString()}if(e.earlier)return'before the last restart';const ago=Math.round((camUptime+(Date.now()-camAt)-e.ms)/1000);return ago<90?ago+' s ago':Math.round(ago/60)+' min ago'}
+const camSrc={tap:'tap',serial:'serial',web:'web',test:'test scan',picture:'picture'};
+function camResult(e){if(!e.done)return['…',''];const ok=e.codes.find(c=>c.ok);if(ok)return['“'+ok.text+'”'+(e.played?' ▶':''),'ok'];if(e.codes.length)return['code seen: '+e.codes[0].text,'err'];return['no code','dim']}
+function camLoadImg(id){if(camUrls.has(id)||camQueue.includes(id))return;camQueue.push(id);camPump()}
+async function camPump(){if(camLoading||!camQueue.length)return;camLoading=true;const id=camQueue.shift();
+ try{if(camLog.has(id)){const r=await fetch('/api/camera/image?id='+id);if(r.ok){camUrls.set(id,URL.createObjectURL(await r.blob()));const im=document.querySelector(`img[data-id="${id}"]`);if(im)im.src=camUrls.get(id);if(id===camSel)camDraw()}}}catch(e){}
+ camLoading=false;camPump()}
+function paintCamera(){if(!$('camList'))return;
+ for(const b of ['camPic','camTest'])$(b).disabled=camBusy;if(camBusy)$('camMsg').textContent='';
+ const es=[...camLog.values()].sort((a,b)=>b.id-a.id),scans=new Map();for(const e of es){if(!scans.has(e.scan))scans.set(e.scan,[]);scans.get(e.scan).push(e)}
+ const real=[...scans.values()].filter(f=>f[0].source!=='picture'&&f.every(e=>e.done)),read=real.filter(f=>f.some(e=>e.codes.some(c=>c.ok)));
+ const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0,frames=es.filter(e=>e.done);
+ const fullF=frames.filter(e=>e.area[2]===e.w&&e.area[3]===e.h),areaF=frames.filter(e=>!(e.area[2]===e.w&&e.area[3]===e.h));
+ $('camSum').replaceChildren(h('table',{},h('tbody',{},[
+  ['Scans',real.length?`${read.length} of ${real.length} read a code (${Math.round(100*read.length/real.length)} %)`:'none yet'],
+  ['Frames until read',read.length?avg(read.map(f=>f.find(e=>e.codes.some(c=>c.ok)).frame)).toFixed(1)+' on average':'–'],
+  ['Time until read',read.length?(avg(read.map(f=>f.find(e=>e.codes.some(c=>c.ok)).scanMs))/1000).toFixed(2)+' s on average (incl. 0.4 s for the light)':'–'],
+  ['Searching, whole picture',fullF.length?avg(fullF.map(e=>e.identify)).toFixed(0)+' ms per frame ('+fullF.length+' frames)':'–'],
+  ['Searching, area',areaF.length?avg(areaF.map(e=>e.identify)).toFixed(0)+' ms per frame ('+areaF.length+' frames)':'–'],
+  ['Taking a frame',frames.length?avg(frames.map(e=>e.grab)).toFixed(0)+' ms per frame':'–']].map(([a,b])=>h('tr',{},h('td',{},a),h('td',{},b))))));
+ const list=[];if(!es.length)list.push(h('p',{class:'dim'},'Nothing yet. Take a picture or tap the box to read a plate.'));
+ for(const [n,f] of scans){const first=f[f.length-1],hit=f.find(e=>e.codes.some(c=>c.ok)),last=f[0];
+  list.push(h('div',{class:'scanhead'},`#${n} · ${camSrc[first.source]||first.source} · ${camWhen(first)} · `+(first.source==='picture'?'1 frame':hit?`read after ${hit.frame} frame${hit.frame>1?'s':''}, ${(hit.scanMs/1000).toFixed(2)} s`:last.done?`no code in ${f.length} frames`:'running…')));
+  for(const e of f){const [txt,cls]=camResult(e);if(e.picture)camLoadImg(e.id);
+   list.push(h('div',{class:'shot'+(e.id===camSel?' sel':''),onclick:()=>{camSel=e.id;camFollow=false;paintCamera();camDraw()}},
+    e.picture?h('img',{'data-id':e.id,src:camUrls.get(e.id)||'',alt:'Frame '+e.frame}):h('div',{class:'noimg'}),
+    h('div',{class:'grow'},h('div',{},`Frame ${e.frame} `,h('span',{class:'dim'},'+'+e.scanMs+' ms')),h('div',{class:cls},txt),
+     h('div',{class:'dim'},`take ${e.grab.toFixed(0)} · search ${e.identify.toFixed(0)} · decode ${e.decode.toFixed(0)} ms · light ${e.brightness} · ${e.area[2]}×${e.area[3]}`+(e.picture||!e.done?'':' · no picture kept')))))}}
+ $('camList').replaceChildren(...list);camDraw()}
+function camDraw(){const cv=$('camCv');if(!cv)return;const g=cv.getContext('2d'),e=camLog.get(camSel);
+ if(e&&cv.width!==e.w){cv.width=e.w;cv.height=e.h}const W=cv.width,H=cv.height;
+ const url=e&&camUrls.get(e.id);if(url&&camImgId!==e.id){const im=new Image();im.onload=()=>{camImg=im;camImgId=e.id;camDraw()};im.src=url;camImgId=-1}
+ g.fillStyle='#111';g.fillRect(0,0,W,H);if(camImg&&camImgId===(e&&e.id))g.drawImage(camImg,0,0,W,H);else{g.fillStyle='#888';g.font='20px system-ui';g.fillText(e?'Loading picture…':'No picture yet. Press "Take picture".',20,40)}
+ if(e){g.setLineDash([6,6]);g.strokeStyle='rgba(255,255,255,.7)';g.lineWidth=2;if(e.area[2]<e.w||e.area[3]<e.h)g.strokeRect(e.area[0],e.area[1],e.area[2],e.area[3]);g.setLineDash([]);
+  for(const c of e.codes){const p=c.corners;g.strokeStyle=c.ok?'#3ddc6e':'#ff5a4f';g.lineWidth=4;g.beginPath();g.moveTo(p[0],p[1]);for(let i=2;i<8;i+=2)g.lineTo(p[i],p[i+1]);g.closePath();g.stroke();
+   g.fillStyle=g.strokeStyle;g.font='bold 22px system-ui';g.fillText(c.text,Math.min(p[0],p[2],p[4],p[6]),Math.max(22,Math.min(p[1],p[3],p[5],p[7])-8))}}
+ const r=camDrag||camRoi;if(r&&(r.on||camDrag||camDirty)){const x=r.x*W,y=r.y*H,w=r.w*W,hh=r.h*H;g.fillStyle='rgba(0,0,0,.45)';g.fillRect(0,0,W,y);g.fillRect(0,y+hh,W,H-y-hh);g.fillRect(0,y,x,hh);g.fillRect(x+w,y,W-x-w,hh);
+  g.strokeStyle=getComputedStyle(document.body).getPropertyValue('--accent');g.lineWidth=3;g.strokeRect(x,y,w,hh)}
+ if(e){const [txt]=camResult(e);$('camCap').textContent=`Frame ${e.frame} of scan #${e.scan} · ${camWhen(e)} · ${txt}`+(e.area[2]<e.w||e.area[3]<e.h?' · dashed: area searched in this frame':'')}}
+function camPt(ev){const b=$('camCv').getBoundingClientRect();return[Math.min(1,Math.max(0,(ev.clientX-b.left)/b.width)),Math.min(1,Math.max(0,(ev.clientY-b.top)/b.height))]}
+function camDown(ev){ev.target.setPointerCapture(ev.pointerId);const [x,y]=camPt(ev);camDrag={x0:x,y0:y,x,y,w:0,h:0,on:true}}
+function camMove(ev){if(!camDrag)return;const [x,y]=camPt(ev);Object.assign(camDrag,{x:Math.min(x,camDrag.x0),y:Math.min(y,camDrag.y0),w:Math.abs(x-camDrag.x0),h:Math.abs(y-camDrag.y0)});camDraw()}
+function camUp(){if(!camDrag)return;const d=camDrag;camDrag=null;if(d.w>0.05&&d.h>0.05){camRoi={on:true,x:+d.x.toFixed(3),y:+d.y.toFixed(3),w:+d.w.toFixed(3),h:+d.h.toFixed(3)};camDirty=true}paintCamInfo();camDraw()}
+function paintCamInfo(){const r=camRoi,e=camLog.get(camSel)||{w:640,h:480};$('camInfo').textContent=(r.on?`Area: ${Math.round(r.w*e.w)} × ${Math.round(r.h*e.h)} pixels, ${Math.round(100*r.w*r.h)} % of the picture`:'The whole picture is searched.')+(camDirty?' · not saved yet':'');$('camSave').disabled=!camDirty}
+async function camSave(){try{await api('/api/settings',{camera:{roiEnabled:camRoi.on,roi:{x:camRoi.x,y:camRoi.y,w:camRoi.w,h:camRoi.h}}});settings=await api('/api/settings');camRoi=camRoiFromSettings();camDirty=false;$('camMsg').textContent=''}catch(x){$('camMsg').textContent=x.message}paintCamInfo();camDraw()}
+async function camWhole(){camRoi={...camRoi,on:false};camDirty=true;await camSave()}
+async function camScan(mode){$('camMsg').textContent='';try{await api('/api/camera/scan',{mode});camFollow=true;camBusy=true;paintCamera();clearTimeout(camTimer);camTimer=setTimeout(()=>pollCamera(false),500)}catch(x){$('camMsg').textContent=x.message}}
+
+/* ---------- Analyse ---------- */
+let anTimer=null,anHist=[],anPrev=null;
+const kb=b=>b>=1048576?(b/1048576).toFixed(2)+' MB':(b/1024).toFixed(1)+' KB';
+function memCard(title,m,id){return h('div',{class:'card'},h('h2',{},title),h('div',{class:'bar'},h('i',{style:`width:${100*(m.total-m.free)/m.total}%`})),h('table',{},h('tbody',{},[['Free',kb(m.free)],['Lowest since start',kb(m.minFree)],['Largest free block',kb(m.largest)],['Total',kb(m.total)]].map(([a,b])=>h('tr',{},h('td',{},a),h('td',{},b))))),id?h('canvas',{id,height:80,style:'width:100%;margin-top:8px','aria-label':'Free RAM over time'}):null)}
+function drawAnalyse(){$('main').replaceChildren(h('div',{id:'an'},h('p',{class:'dim'},'Loading…')));anHist=[];anPrev=null;pollAnalyse()}
+async function pollAnalyse(){if(tab!=='analyse')return;let d;try{d=await api('/api/analyse')}catch(e){anTimer=setTimeout(pollAnalyse,2000);return}
+ anHist.push(d.ram.free);if(anHist.length>150)anHist.shift();
+ const cpu={};if(anPrev&&d.runTotal>anPrev.runTotal){const dt=d.runTotal-anPrev.runTotal;for(const t of d.tasks){const p=anPrev.tasks.find(x=>x.name===t.name);if(p)cpu[t.name]=Math.max(0,100*(t.run-p.run)/dt)}}anPrev=d;
+ const tasks=d.tasks.slice().sort((a,b)=>a.name.localeCompare(b.name));
+ $('main').replaceChildren(
+  memCard('Internal RAM',d.ram,'ramChart'),memCard('PSRAM',d.psram),
+  h('div',{class:'card'},h('h2',{},'Tasks'),h('div',{style:'overflow-x:auto'},h('table',{},h('thead',{},h('tr',{},['Task','State','Prio','Core','Stack free','Stack in','CPU'].map(t=>h('th',{},t)))),h('tbody',{},tasks.map(t=>h('tr',{},h('td',{},t.name),h('td',{},t.state),h('td',{},t.prio),h('td',{},t.core<0?'any':t.core),h('td',{style:t.stackFree<512?'color:var(--bad);font-weight:600':''},t.stackFree+' B'),h('td',{},t.psram?'PSRAM':'internal'),h('td',{},cpu[t.name]===undefined?'':cpu[t.name].toFixed(1)+' %')))))),h('p',{class:'dim'},'CPU is the share of both cores since the last refresh. Red stack values are close to overflowing.')),
+  h('div',{class:'card'},h('h2',{},'System'),h('table',{},h('tbody',{},[['Running for',fmtUp(d.uptime)],['Last restart',d.reset+(d.reset==='deep sleep'?' (woke by '+d.woke+')':'')],['Low-memory restarts',String(d.lowMemoryRestarts)],['Sound dropouts',d.underruns?(d.underruns.count?d.underruns.count+' since start, last '+fmtUp(d.underruns.secondsAgo)+' ago in '+String(d.underruns.track).split('/').pop():'none since start'):'–'],['Camera',(d.cameraAwake?'on':'standby')+(d.cameraWakeMs?' · last wake-up '+d.cameraWakeMs+' ms':'')],['CPU',d.cpuMhz+' MHz'],['Firmware',kb(d.sketch)+' of '+kb(d.sketchSpace)],['Built',d.built]].map(([a,b])=>h('tr',{},h('td',{},a),h('td',{},b)))))));
+ const c=$('ramChart');if(c&&anHist.length>1){c.width=c.clientWidth;const g=c.getContext('2d'),mx=Math.max(...anHist),mn=Math.min(...anHist),sp=Math.max(1,mx-mn);g.strokeStyle=getComputedStyle(document.body).getPropertyValue('--accent');g.lineWidth=2;g.beginPath();anHist.forEach((v,i)=>{const x=i*(c.width-1)/149,y=75-70*(v-mn)/sp;i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();g.fillStyle=getComputedStyle(document.body).getPropertyValue('--dim');g.font='11px system-ui';g.fillText(kb(mx),4,12);g.fillText(kb(mn),4,78)}
+ anTimer=setTimeout(pollAnalyse,2000)}
+const fmtUp=s=>s>=86400?Math.floor(s/86400)+' d '+Math.floor(s%86400/3600)+' h':s>=3600?Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min':Math.floor(s/60)+' min '+s%60+' s';
+window.addEventListener('load',async()=>{const s=await fetch('/api/session').then(r=>r.json()).catch(()=>({}));if(s.loggedIn)start();else showLogin()});
+</script>
+<script src="autotune.js"></script>
+</body>
+</html>

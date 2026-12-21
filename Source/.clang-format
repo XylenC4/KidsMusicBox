@@ -1,0 +1,16 @@
+BasedOnStyle: LLVM
+UseTab: ForIndentation
+PointerAlignment: Right
+ColumnLimit: 200
+AllowShortIfStatementsOnASingleLine: true
+AllowShortBlocksOnASingleLine: true
+AllowShortFunctionsOnASingleLine: Inline
+SpaceBeforeParens: ControlStatements
+BraceWrapping:
+  AfterControlStatement: false
+  AfterFunction: true
+  AfterClass: true
+  AfterEnum: true
+  AfterStruct: true
+  BeforeElse: false
+  IndentBraces: false
